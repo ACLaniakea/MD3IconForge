@@ -2,11 +2,15 @@ package com.md3iconforge.app.pack
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.md3iconforge.app.data.AppColorStyle
+import com.md3iconforge.app.data.AppThemeMode
+import com.md3iconforge.app.data.HookMode
 import com.md3iconforge.app.data.IconMeta
 import com.md3iconforge.app.data.IconRepository
 import com.md3iconforge.app.data.IconSource
 import com.md3iconforge.app.data.PromptPreset
 import com.md3iconforge.app.data.SyncMergePolicy
+import com.md3iconforge.app.data.SyncedSettings
 import com.md3iconforge.app.icon.SvgRenderer
 import com.md3iconforge.app.icon.SvgSanitizer
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +30,8 @@ class ZipIconPackManager(
         val importedCount: Int,
         val skippedCount: Int,
         val whitelistMerged: Int = 0,
-        val promptsMerged: Int = 0
+        val promptsMerged: Int = 0,
+        val settingsApplied: Boolean = false
     )
 
     suspend fun exportPack(
@@ -34,7 +39,8 @@ class ZipIconPackManager(
         filterPackages: Set<String>? = null,
         onlyAiDrawn: Boolean = false,
         whitelist: Set<String>? = null,
-        customPrompts: List<PromptPreset>? = null
+        customPrompts: List<PromptPreset>? = null,
+        syncedSettings: SyncedSettings? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val basePackages = if (onlyAiDrawn) {
@@ -114,6 +120,21 @@ class ZipIconPackManager(
                     zos.write(arr.toString(2).toByteArray(Charsets.UTF_8))
                     zos.closeEntry()
                 }
+
+                if (syncedSettings != null) {
+                    zos.putNextEntry(ZipEntry("settings.json"))
+                    val settingsObj = JSONObject().apply {
+                        syncedSettings.hookEnabled?.let { put("hookEnabled", it) }
+                        syncedSettings.hookMode?.let { put("hookMode", it.id) }
+                        syncedSettings.iconScale?.let { put("iconScale", it.toDouble()) }
+                        syncedSettings.themeMode?.let { put("themeMode", it.id) }
+                        syncedSettings.colorStyle?.let { put("colorStyle", it.id) }
+                        syncedSettings.activePromptPresetId?.let { put("activePromptPresetId", it) }
+                        syncedSettings.currentCustomPrompt?.let { put("currentCustomPrompt", it) }
+                    }
+                    zos.write(settingsObj.toString(2).toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
             }
             packages.size
         }
@@ -125,7 +146,8 @@ class ZipIconPackManager(
         mergePolicy: SyncMergePolicy = SyncMergePolicy.OVERWRITE,
         allowedPackages: Set<String>? = null,
         onWhitelistLoaded: ((Set<String>) -> Int)? = null,
-        onPromptsLoaded: ((List<PromptPreset>) -> Int)? = null
+        onPromptsLoaded: ((List<PromptPreset>) -> Int)? = null,
+        onSettingsLoaded: ((SyncedSettings) -> Boolean)? = null
     ): Result<ImportResult> = withContext(Dispatchers.IO) {
         runCatching {
             val pngBytesMap = mutableMapOf<String, ByteArray>()
@@ -133,6 +155,7 @@ class ZipIconPackManager(
             var manifestText: String? = null
             var whitelistText: String? = null
             var promptsText: String? = null
+            var settingsText: String? = null
 
             ZipInputStream(inputStream).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
@@ -148,6 +171,9 @@ class ZipIconPackManager(
                             }
                             name == "prompts.json" -> {
                                 promptsText = zis.readBytes().toString(Charsets.UTF_8)
+                            }
+                            name == "settings.json" -> {
+                                settingsText = zis.readBytes().toString(Charsets.UTF_8)
                             }
                             name.endsWith(".png", ignoreCase = true) -> {
                                 val pkg = name.removeSuffix(".png")
@@ -237,11 +263,17 @@ class ZipIconPackManager(
                 if (parsedPrompts.isNotEmpty()) onPromptsLoaded(parsedPrompts) else 0
             } else 0
 
+            val settingsApplied = if (onSettingsLoaded != null && !settingsText.isNullOrBlank()) {
+                val parsedSettings = parseSettingsJson(settingsText!!)
+                if (parsedSettings != null) onSettingsLoaded(parsedSettings) else false
+            } else false
+
             ImportResult(
                 importedCount = imported,
                 skippedCount = skipped,
                 whitelistMerged = whitelistMerged,
-                promptsMerged = promptsMerged
+                promptsMerged = promptsMerged,
+                settingsApplied = settingsApplied
             )
         }
     }
@@ -286,5 +318,20 @@ class ZipIconPackManager(
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun parseSettingsJson(raw: String): SyncedSettings? {
+        return runCatching {
+            val obj = JSONObject(raw)
+            SyncedSettings(
+                hookEnabled = if (obj.has("hookEnabled")) obj.optBoolean("hookEnabled") else null,
+                hookMode = obj.optString("hookMode", "").takeIf { it.isNotEmpty() }?.let { HookMode.fromId(it) },
+                iconScale = if (obj.has("iconScale")) obj.optDouble("iconScale").toFloat() else null,
+                themeMode = obj.optString("themeMode", "").takeIf { it.isNotEmpty() }?.let { AppThemeMode.fromId(it) },
+                colorStyle = obj.optString("colorStyle", "").takeIf { it.isNotEmpty() }?.let { AppColorStyle.fromId(it) },
+                activePromptPresetId = obj.optString("activePromptPresetId", "").takeIf { it.isNotBlank() },
+                currentCustomPrompt = obj.optString("currentCustomPrompt", "").takeIf { it.isNotBlank() }
+            )
+        }.getOrNull()
     }
 }

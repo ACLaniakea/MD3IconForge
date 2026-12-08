@@ -460,6 +460,7 @@ class PrefsStore(context: Context) {
                 .ifEmpty { "MD3IconForge/icons_sync.zip" },
             syncWhitelist = prefs.getBoolean(KEY_WEBDAV_SYNC_WHITELIST, true),
             syncPrompts = prefs.getBoolean(KEY_WEBDAV_SYNC_PROMPTS, true),
+            syncSettings = prefs.getBoolean(KEY_WEBDAV_SYNC_SETTINGS, true),
             mergePolicy = SyncMergePolicy.fromId(prefs.getString(KEY_WEBDAV_POLICY, SyncMergePolicy.KEEP_NEWER.id)),
             lastSyncTime = prefs.getLong(KEY_WEBDAV_LAST_TIME, 0L),
             lastSyncSummary = prefs.getString(KEY_WEBDAV_LAST_SUMMARY, "") ?: ""
@@ -477,10 +478,89 @@ class PrefsStore(context: Context) {
             )
             .putBoolean(KEY_WEBDAV_SYNC_WHITELIST, config.syncWhitelist)
             .putBoolean(KEY_WEBDAV_SYNC_PROMPTS, config.syncPrompts)
+            .putBoolean(KEY_WEBDAV_SYNC_SETTINGS, config.syncSettings)
             .putString(KEY_WEBDAV_POLICY, config.mergePolicy.id)
             .putLong(KEY_WEBDAV_LAST_TIME, config.lastSyncTime)
             .putString(KEY_WEBDAV_LAST_SUMMARY, config.lastSyncSummary)
             .apply()
+    }
+
+    fun getThemeConfig(): AppThemeConfig {
+        return AppThemeConfig(
+            themeMode = AppThemeMode.fromId(prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.id)),
+            colorStyle = AppColorStyle.fromId(prefs.getString(KEY_COLOR_STYLE, AppColorStyle.DYNAMIC.id))
+        )
+    }
+
+    fun saveThemeConfig(config: AppThemeConfig) {
+        prefs.edit()
+            .putString(KEY_THEME_MODE, config.themeMode.id)
+            .putString(KEY_COLOR_STYLE, config.colorStyle.id)
+            .apply()
+    }
+
+    fun isFirstRunEnvCheckDone(): Boolean = prefs.getBoolean(KEY_FIRST_RUN_ENV_CHECK_DONE, false)
+
+    fun markFirstRunEnvCheckDone() {
+        prefs.edit().putBoolean(KEY_FIRST_RUN_ENV_CHECK_DONE, true).apply()
+    }
+
+    fun exportSyncedSettings(): SyncedSettings {
+        val hook = getHookConfig()
+        val theme = getThemeConfig()
+        val ai = getAiConfig()
+        return SyncedSettings(
+            hookEnabled = hook.enabled,
+            hookMode = hook.mode,
+            iconScale = hook.iconScale,
+            themeMode = theme.themeMode,
+            colorStyle = theme.colorStyle,
+            activePromptPresetId = getActivePromptPresetId(),
+            currentCustomPrompt = ai.customPrompt
+        )
+    }
+
+    @Synchronized
+    fun applySyncedSettings(settings: SyncedSettings): Boolean {
+        var changed = false
+        val currentHook = getHookConfig()
+        val nextHook = currentHook.copy(
+            enabled = settings.hookEnabled ?: currentHook.enabled,
+            mode = settings.hookMode ?: currentHook.mode,
+            iconScale = (settings.iconScale ?: currentHook.iconScale).coerceIn(0.30f, 0.68f)
+        )
+        if (nextHook.enabled != currentHook.enabled ||
+            nextHook.mode != currentHook.mode ||
+            nextHook.iconScale != currentHook.iconScale
+        ) {
+            saveHookConfig(nextHook)
+            changed = true
+        }
+
+        val currentTheme = getThemeConfig()
+        val nextTheme = currentTheme.copy(
+            themeMode = settings.themeMode ?: currentTheme.themeMode,
+            colorStyle = settings.colorStyle ?: currentTheme.colorStyle
+        )
+        if (nextTheme != currentTheme) {
+            saveThemeConfig(nextTheme)
+            changed = true
+        }
+
+        val incomingPrompt = settings.currentCustomPrompt?.trim()
+        if (!incomingPrompt.isNullOrEmpty()) {
+            val currentAi = getAiConfig()
+            if (currentAi.customPrompt != incomingPrompt) {
+                saveAiConfig(currentAi.copy(customPrompt = incomingPrompt))
+                changed = true
+            }
+        }
+        val incomingPresetId = settings.activePromptPresetId?.trim()
+        if (!incomingPresetId.isNullOrEmpty() && incomingPresetId != getActivePromptPresetId()) {
+            setActivePromptPresetId(incomingPresetId)
+            changed = true
+        }
+        return changed
     }
 
     companion object {
@@ -518,8 +598,12 @@ class PrefsStore(context: Context) {
         private const val KEY_WEBDAV_PATH = "webdav_path"
         private const val KEY_WEBDAV_SYNC_WHITELIST = "webdav_sync_whitelist"
         private const val KEY_WEBDAV_SYNC_PROMPTS = "webdav_sync_prompts"
+        private const val KEY_WEBDAV_SYNC_SETTINGS = "webdav_sync_settings"
         private const val KEY_WEBDAV_POLICY = "webdav_policy"
         private const val KEY_WEBDAV_LAST_TIME = "webdav_last_time"
         private const val KEY_WEBDAV_LAST_SUMMARY = "webdav_last_summary"
+        private const val KEY_THEME_MODE = "app_theme_mode"
+        private const val KEY_COLOR_STYLE = "app_color_style"
+        private const val KEY_FIRST_RUN_ENV_CHECK_DONE = "first_run_env_check_done"
     }
 }

@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import com.md3iconforge.app.data.AiConfig
 import com.md3iconforge.app.data.AiPreset
 import com.md3iconforge.app.data.AiProviderType
+import com.md3iconforge.app.data.AppColorStyle
+import com.md3iconforge.app.data.AppThemeMode
 import com.md3iconforge.app.data.HookMode
 import com.md3iconforge.app.data.PromptPreset
 import com.md3iconforge.app.util.RootCheckState
@@ -79,6 +81,39 @@ internal fun SettingsTab(state: MainUiState, viewModel: MainViewModel) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            ExpandableSectionCard(
+                title = "外观与主题",
+                summary = "${state.themeConfig.themeMode.displayName}，${state.themeConfig.colorStyle.displayName}",
+                initiallyExpanded = false
+            ) {
+                Text("深色模式", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(AppThemeMode.entries, key = { it.id }) { mode ->
+                        FilterChip(
+                            selected = state.themeConfig.themeMode == mode,
+                            onClick = {
+                                viewModel.updateThemeConfig(state.themeConfig.copy(themeMode = mode))
+                            },
+                            label = { Text(mode.displayName) }
+                        )
+                    }
+                }
+                Text("色彩风格", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(AppColorStyle.entries, key = { it.id }) { style ->
+                        FilterChip(
+                            selected = state.themeConfig.colorStyle == style,
+                            onClick = {
+                                viewModel.updateThemeConfig(state.themeConfig.copy(colorStyle = style))
+                            },
+                            label = { Text(style.displayName) }
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             ExpandableSectionCard(
                 title = "Hook 与图标渲染",
@@ -479,13 +514,30 @@ internal fun SettingsTab(state: MainUiState, viewModel: MainViewModel) {
                 OutlinedButton(
                     onClick = {
                         runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ACLaniakea/MD3IconForge"))
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/ACLaniakea/MD3IconForge/blob/main/docs/USER_GUIDE.md")
+                            )
                             context.startActivity(intent)
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("GitHub 操作手册")
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/ACLaniakea/MD3IconForge")
+                            )
+                            context.startActivity(intent)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("项目仓库主页")
                 }
             }
         }

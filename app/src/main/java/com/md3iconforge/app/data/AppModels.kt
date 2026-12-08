@@ -220,6 +220,7 @@ data class WebDavConfig(
     val remotePath: String = "MD3IconForge/icons_sync.zip",
     val syncWhitelist: Boolean = true,
     val syncPrompts: Boolean = true,
+    val syncSettings: Boolean = true,
     val mergePolicy: SyncMergePolicy = SyncMergePolicy.KEEP_NEWER,
     val lastSyncTime: Long = 0L,
     val lastSyncSummary: String = ""
@@ -228,4 +229,54 @@ data class WebDavConfig(
 data class IconMeta(
     val source: IconSource,
     val updatedAt: Long
+)
+
+enum class AppThemeMode(val id: String, val displayName: String) {
+    SYSTEM("system", "跟随系统"),
+    LIGHT("light", "浅色模式"),
+    DARK("dark", "深色模式");
+
+    companion object {
+        fun fromId(id: String?): AppThemeMode =
+            entries.firstOrNull { it.id == id } ?: SYSTEM
+    }
+}
+
+enum class AppColorStyle(val id: String, val displayName: String) {
+    DYNAMIC("dynamic", "系统取色"),
+    BLUE("blue", "蔚蓝"),
+    GREEN("green", "森绿"),
+    PURPLE("purple", "藤紫"),
+    ORANGE("orange", "琥珀"),
+    MONOCHROME("monochrome", "极简黑白");
+
+    companion object {
+        fun fromId(id: String?): AppColorStyle =
+            entries.firstOrNull { it.id == id } ?: DYNAMIC
+    }
+}
+
+data class AppThemeConfig(
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val colorStyle: AppColorStyle = AppColorStyle.DYNAMIC
+)
+
+data class SyncedSettings(
+    val hookEnabled: Boolean? = null,
+    val hookMode: HookMode? = null,
+    val iconScale: Float? = null,
+    val themeMode: AppThemeMode? = null,
+    val colorStyle: AppColorStyle? = null,
+    val activePromptPresetId: String? = null,
+    val currentCustomPrompt: String? = null
+)
+
+data class PendingIconResult(
+    val packageName: String,
+    val appLabel: String,
+    val originalDrawable: Drawable?,
+    val bitmap: Bitmap,
+    val svgContent: String?,
+    val source: IconSource,
+    val selected: Boolean = true
 )

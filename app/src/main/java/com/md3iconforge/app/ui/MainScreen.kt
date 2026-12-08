@@ -97,6 +97,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import com.md3iconforge.app.data.AiConfig
 import com.md3iconforge.app.data.AiPreset
@@ -104,6 +105,7 @@ import com.md3iconforge.app.data.AiProviderType
 import com.md3iconforge.app.data.AppEntry
 import com.md3iconforge.app.data.HookMode
 import com.md3iconforge.app.data.InstalledIconPack
+import com.md3iconforge.app.data.PendingIconResult
 import com.md3iconforge.app.data.PromptPreset
 import com.md3iconforge.app.data.SyncMergePolicy
 import com.md3iconforge.app.data.TokenLogEntry
@@ -384,6 +386,122 @@ fun MainScreen(
             }
         )
     }
+
+    if (state.pendingReviewResults.isNotEmpty()) {
+        RedrawReviewDialog(
+            items = state.pendingReviewResults,
+            onToggleItem = { viewModel.togglePendingReviewItem(it) },
+            onSelectAll = { viewModel.setAllPendingReviewSelected(true) },
+            onSelectNone = { viewModel.setAllPendingReviewSelected(false) },
+            onApply = { viewModel.applySelectedPendingResults() },
+            onDiscard = { viewModel.discardPendingResults() }
+        )
+    }
+
+    if (state.showFirstRunEnvCheck) {
+        FirstRunEnvCheckDialog(
+            isModuleActive = state.isModuleActive,
+            rootState = state.rootState,
+            onRecheck = { viewModel.recheckEnvironment() },
+            onContinue = { viewModel.completeFirstRunEnvCheck() }
+        )
+    }
+}
+
+@Composable
+private fun FirstRunEnvCheckDialog(
+    isModuleActive: Boolean,
+    rootState: RootCheckState,
+    onRecheck: () -> Unit,
+    onContinue: () -> Unit
+) {
+    val isChecking = rootState == RootCheckState.CHECKING
+    val allReady = isModuleActive && rootState == RootCheckState.GRANTED
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
+        title = { Text("首次使用环境检查") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "请确认以下运行环境状态，以免图标替换或桌面刷新无法生效：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isModuleActive) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "LSPosed 模块：${if (isModuleActive) "已激活" else "未激活"}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!isModuleActive) {
+                            Text(
+                                text = "请在 LSPosed 中启用本模块并勾选系统桌面作用域",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = when (rootState) {
+                            RootCheckState.GRANTED -> MaterialTheme.colorScheme.primaryContainer
+                            RootCheckState.DENIED -> MaterialTheme.colorScheme.errorContainer
+                            RootCheckState.CHECKING -> MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val rootLabel = when (rootState) {
+                            RootCheckState.CHECKING -> "检测中..."
+                            RootCheckState.GRANTED -> "已授权"
+                            RootCheckState.DENIED -> "未授权"
+                        }
+                        Text(
+                            text = "Root 权限：$rootLabel",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (rootState == RootCheckState.DENIED) {
+                            Text(
+                                text = "用于一键清理桌面缓存并重启桌面，可在 KernelSU / Magisk 中授权",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onRecheck,
+                    enabled = !isChecking,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("立即重新检测")
+                }
+                Button(
+                    onClick = onContinue,
+                    enabled = !isChecking,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (allReady) "检查通过，开始使用" else "已知晓，继续进入")
+                }
+            }
+        },
+        confirmButton = {}
+    )
 }
 
 @Composable
@@ -1126,4 +1244,93 @@ private fun BusyOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun RedrawReviewDialog(
+    items: List<PendingIconResult>,
+    onToggleItem: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onSelectNone: () -> Unit,
+    onApply: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    val selectedCount = items.count { it.selected }
+    AlertDialog(
+        onDismissRequest = onDiscard,
+        title = { Text("确认替换生成的图标（$selectedCount / ${items.size}）") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = onSelectAll, modifier = Modifier.weight(1f)) {
+                        Text("全选")
+                    }
+                    OutlinedButton(onClick = onSelectNone, modifier = Modifier.weight(1f)) {
+                        Text("全不选")
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(items, key = { it.packageName }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleItem(item.packageName) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Checkbox(
+                                checked = item.selected,
+                                onCheckedChange = { onToggleItem(item.packageName) }
+                            )
+                            OriginalIconThumb(drawable = item.originalDrawable, sizeDp = 36)
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            MonetPreviewThumb(bitmap = item.bitmap, sizeDp = 40)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.appLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.source.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onApply,
+                enabled = selectedCount > 0
+            ) {
+                Text("应用选中 ($selectedCount)")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDiscard) {
+                Text("放弃")
+            }
+        }
+    )
 }

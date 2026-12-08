@@ -7,10 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.md3iconforge.app.ai.AiIconGenerator
 import com.md3iconforge.app.data.AiConfig
 import com.md3iconforge.app.data.AppEntry
+import com.md3iconforge.app.data.AppThemeConfig
 import com.md3iconforge.app.data.HookConfig
 import com.md3iconforge.app.data.IconRepository
 import com.md3iconforge.app.data.IconSource
 import com.md3iconforge.app.data.InstalledIconPack
+import com.md3iconforge.app.data.PendingIconResult
 import com.md3iconforge.app.data.PrefsStore
 import com.md3iconforge.app.data.PromptPreset
 import com.md3iconforge.app.data.SavedAiProvider
@@ -31,6 +33,7 @@ import com.md3iconforge.app.pack.ApkIconPackImporter
 import com.md3iconforge.app.pack.WhitelistManager
 import com.md3iconforge.app.pack.ZipIconPackManager
 import com.md3iconforge.app.sync.WebDavSyncManager
+import com.md3iconforge.app.util.RedrawNotificationHelper
 import com.md3iconforge.app.util.RootCheckState
 import com.md3iconforge.app.util.RootHelper
 import com.md3iconforge.app.xposed.ModuleStatus
@@ -78,7 +81,10 @@ data class MainUiState(
     val savedPromptPresets: List<PromptPreset> = emptyList(),
     val activePromptPresetId: String? = null,
     val webDavConfig: WebDavConfig = WebDavConfig(),
-    val zipImportPolicy: SyncMergePolicy = SyncMergePolicy.OVERWRITE
+    val zipImportPolicy: SyncMergePolicy = SyncMergePolicy.OVERWRITE,
+    val themeConfig: AppThemeConfig = AppThemeConfig(),
+    val pendingReviewResults: List<PendingIconResult> = emptyList(),
+    val showFirstRunEnvCheck: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -90,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val apkImporter = ApkIconPackImporter(application, repository)
     private val zipManager = ZipIconPackManager(repository)
     private val webDavSyncManager = WebDavSyncManager(zipManager)
+    private val notificationHelper = RedrawNotificationHelper(application)
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -102,7 +109,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             tokenHistory = prefsStore.getTokenHistory(),
             savedPromptPresets = prefsStore.getSavedPromptPresets(),
             activePromptPresetId = prefsStore.getActivePromptPresetId(),
-            webDavConfig = prefsStore.getWebDavConfig()
+            webDavConfig = prefsStore.getWebDavConfig(),
+            themeConfig = prefsStore.getThemeConfig(),
+            showFirstRunEnvCheck = !prefsStore.isFirstRunEnvCheckDone()
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -163,6 +172,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun recheckEnvironment() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    rootState = RootCheckState.CHECKING,
+                    isModuleActive = ModuleStatus.isModuleActive()
+                )
+            }
+            val granted = withContext(Dispatchers.IO) { RootHelper.checkRootGranted() }
+            _uiState.update {
+                it.copy(
+                    isModuleActive = ModuleStatus.isModuleActive(),
+                    rootState = if (granted) RootCheckState.GRANTED else RootCheckState.DENIED
+                )
+            }
+        }
+    }
+
+    fun completeFirstRunEnvCheck() {
+        prefsStore.markFirstRunEnvCheckDone()
+        _uiState.update { it.copy(showFirstRunEnvCheck = false) }
+    }
+
     fun setFilter(filter: AppFilter) {
         _uiState.update { it.copy(filter = filter) }
     }
@@ -181,8 +213,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun generateWithAi(app: AppEntry, extraInstruction: String = "") {
         viewModelScope.launch {
-            _uiState.update { it.copy(busyMessage = "正在为 ${app.label} 生成 MD3 图标...") }
-            val result = aiGenerator.generateAndSave(
+            recyclePendingResults(_uiState.value.pendingReviewResults)
+            _uiState.update {
+                it.copy(
+                    busyMessage = "正在为 ${app.label} 生成 MD3 图标...",
+                    pendingReviewResults = emptyList()
+                )
+            }
+            val result = aiGenerator.generatePreview(
                 packageName = app.packageName,
                 appLabel = app.label,
                 originalDrawable = app.originalDrawable,
@@ -195,7 +233,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     recordToken(app.label, app.packageName, _uiState.value.aiConfig.model, usage)
                 }
                 val tokenSuffix = gen.usage?.let { "（消耗 ${it.totalTokens} tokens）" }.orEmpty()
-                reloadAppsAfterChange(app.packageName, "${app.label} 已生成并保存 MD3 图标$tokenSuffix")
+                val pending = PendingIconResult(
+                    packageName = app.packageName,
+                    appLabel = app.label,
+                    originalDrawable = app.originalDrawable,
+                    bitmap = gen.bitmap,
+                    svgContent = gen.svgContent,
+                    source = IconSource.AI_SVG,
+                    selected = true
+                )
+                _uiState.update {
+                    it.copy(
+                        busyMessage = null,
+                        pendingReviewResults = listOf(pending),
+                        statusBannerMessage = "${app.label} 已生成预览$tokenSuffix，请确认是否替换"
+                    )
+                }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -346,43 +399,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun runBatchLocalConvert(targets: List<AppEntry>, clearSelection: Boolean) {
         batchJob?.cancel()
         batchJob = viewModelScope.launch {
+            recyclePendingResults(_uiState.value.pendingReviewResults)
             var done = 0
-            _uiState.update { it.copy(batchProgress = 0 to targets.size, busyMessage = "正在批量本地转换...") }
+            val pendingList = mutableListOf<PendingIconResult>()
+            _uiState.update {
+                it.copy(
+                    batchProgress = 0 to targets.size,
+                    busyMessage = "正在批量本地转换...",
+                    pendingReviewResults = emptyList()
+                )
+            }
             try {
                 for (app in targets) {
+                    notificationHelper.showProgress(
+                        title = "MD3IconForge 本地转换中",
+                        current = done,
+                        total = targets.size,
+                        detail = "${done + 1}/${targets.size}: ${app.label}"
+                    )
                     val drawable = app.originalDrawable
                     if (drawable != null) {
-                        withContext(Dispatchers.IO) {
-                            val bmp = LocalMonochromeConverter.convert(
-                                drawable,
-                                _uiState.value.hookConfig.iconScale
+                        val bmp = withContext(Dispatchers.IO) {
+                            runCatching {
+                                LocalMonochromeConverter.convert(
+                                    drawable,
+                                    _uiState.value.hookConfig.iconScale
+                                )
+                            }.getOrNull()
+                        }
+                        if (bmp != null) {
+                            pendingList.add(
+                                PendingIconResult(
+                                    packageName = app.packageName,
+                                    appLabel = app.label,
+                                    originalDrawable = app.originalDrawable,
+                                    bitmap = bmp,
+                                    svgContent = null,
+                                    source = IconSource.LOCAL_CONVERT,
+                                    selected = true
+                                )
                             )
-                            repository.saveIcon(app.packageName, bmp, IconSource.LOCAL_CONVERT)
-                            bmp.recycle()
                         }
                     }
                     done++
                     _uiState.update { it.copy(batchProgress = done to targets.size) }
                 }
-                val refreshed = scanWithWhitelist()
+                notificationHelper.showComplete(
+                    title = "本地转换完成",
+                    summary = "已生成 ${pendingList.size} 个待确认图标，点击返回应用选择替换"
+                )
                 _uiState.update {
                     it.copy(
-                        apps = refreshed,
                         busyMessage = null,
                         batchProgress = null,
                         isSelectionMode = if (clearSelection) false else it.isSelectionMode,
                         selectedPackages = if (clearSelection) emptySet() else it.selectedPackages,
-                        statusBannerMessage = "批量本地转换完成，共处理 $done 个应用"
+                        pendingReviewResults = pendingList,
+                        statusBannerMessage = "批量本地转换完成，请勾选要替换的图标（共 ${pendingList.size} 个）"
                     )
                 }
             } catch (_: CancellationException) {
-                val refreshed = scanWithWhitelist()
+                notificationHelper.showComplete(
+                    title = "已取消本地转换",
+                    summary = "已完成 ${pendingList.size} 个图标预览"
+                )
                 _uiState.update {
                     it.copy(
-                        apps = refreshed,
                         busyMessage = null,
                         batchProgress = null,
-                        statusBannerMessage = "已取消批量转换（已完成 $done 个）"
+                        pendingReviewResults = pendingList,
+                        statusBannerMessage = "已取消批量转换（已生成 ${pendingList.size} 个预览）"
                     )
                 }
             }
@@ -420,16 +506,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         batchJob?.cancel()
         batchJob = viewModelScope.launch {
+            recyclePendingResults(_uiState.value.pendingReviewResults)
             var done = 0
             var success = 0
             var batchTokens = 0L
-            _uiState.update { it.copy(batchProgress = 0 to targets.size, busyMessage = "正在批量 AI 生成...") }
+            val pendingList = mutableListOf<PendingIconResult>()
+            _uiState.update {
+                it.copy(
+                    batchProgress = 0 to targets.size,
+                    busyMessage = "正在批量 AI 生成...",
+                    pendingReviewResults = emptyList()
+                )
+            }
             try {
                 for (app in targets) {
+                    notificationHelper.showProgress(
+                        title = "MD3IconForge AI 重绘中",
+                        current = done,
+                        total = targets.size,
+                        detail = "${done + 1}/${targets.size}: ${app.label}"
+                    )
                     _uiState.update {
                         it.copy(busyMessage = "AI 生成中 (${done + 1}/${targets.size}): ${app.label}")
                     }
-                    val res = aiGenerator.generateAndSave(
+                    val res = aiGenerator.generatePreview(
                         packageName = app.packageName,
                         appLabel = app.label,
                         originalDrawable = app.originalDrawable,
@@ -443,32 +543,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             recordToken(app.label, app.packageName, ai.model, usage)
                             batchTokens += usage.totalTokens
                         }
+                        pendingList.add(
+                            PendingIconResult(
+                                packageName = app.packageName,
+                                appLabel = app.label,
+                                originalDrawable = app.originalDrawable,
+                                bitmap = gen.bitmap,
+                                svgContent = gen.svgContent,
+                                source = IconSource.AI_SVG,
+                                selected = true
+                            )
+                        )
                     }
                     done++
                     _uiState.update {
                         it.copy(batchProgress = done to targets.size)
                     }
                 }
-                val refreshed = scanWithWhitelist()
                 val tokenSuffix = if (batchTokens > 0) "，共消耗 $batchTokens tokens" else ""
+                notificationHelper.showComplete(
+                    title = "AI 重绘完成",
+                    summary = "成功 $success / ${targets.size}$tokenSuffix，点击返回选择要替换的图标"
+                )
                 _uiState.update {
                     it.copy(
-                        apps = refreshed,
                         busyMessage = null,
                         batchProgress = null,
                         isSelectionMode = if (clearSelection) false else it.isSelectionMode,
                         selectedPackages = if (clearSelection) emptySet() else it.selectedPackages,
-                        statusBannerMessage = "批量 AI 生成完成：成功 $success / ${targets.size}$tokenSuffix"
+                        pendingReviewResults = pendingList,
+                        statusBannerMessage = if (pendingList.isNotEmpty()) {
+                            "批量 AI 生成完成：成功 $success / ${targets.size}$tokenSuffix，请勾选要替换的图标"
+                        } else {
+                            "批量 AI 生成失败：0 / ${targets.size} 成功"
+                        }
                     )
                 }
             } catch (_: CancellationException) {
-                val refreshed = scanWithWhitelist()
+                notificationHelper.showComplete(
+                    title = "已取消 AI 重绘",
+                    summary = "已生成 $success 个预览，点击返回确认"
+                )
                 _uiState.update {
                     it.copy(
-                        apps = refreshed,
                         busyMessage = null,
                         batchProgress = null,
-                        statusBannerMessage = "已取消批量 AI 生成（成功 $success 个）"
+                        pendingReviewResults = pendingList,
+                        statusBannerMessage = "已取消批量 AI 生成（已生成 $success 个预览）"
                     )
                 }
             }
@@ -603,7 +724,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         iconScale = _uiState.value.hookConfig.iconScale,
                         mergePolicy = policy,
                         onWhitelistLoaded = { incoming -> prefsStore.mergeWhitelist(incoming) },
-                        onPromptsLoaded = { incoming -> prefsStore.mergePromptPresets(incoming) }
+                        onPromptsLoaded = { incoming -> prefsStore.mergePromptPresets(incoming) },
+                        onSettingsLoaded = { incoming -> prefsStore.applySyncedSettings(incoming) }
                     ).getOrThrow()
                 } ?: throw IllegalStateException("无法打开所选文件")
             }
@@ -613,11 +735,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (result.skippedCount > 0) add("跳过 ${result.skippedCount} 个")
                     if (result.whitelistMerged > 0) add("合并白名单 ${result.whitelistMerged} 项")
                     if (result.promptsMerged > 0) add("导入提示词 ${result.promptsMerged} 条")
+                    if (result.settingsApplied) add("已同步应用设置")
                 }.joinToString("，")
                 val suffix = if (extra.isNotEmpty()) "（$extra）" else ""
                 _uiState.update {
                     it.copy(
                         apps = refreshed,
+                        hookConfig = prefsStore.getHookConfig(),
+                        themeConfig = prefsStore.getThemeConfig(),
+                        aiConfig = prefsStore.getAiConfig(),
+                        activePromptPresetId = prefsStore.getActivePromptPresetId(),
                         savedPromptPresets = prefsStore.getSavedPromptPresets(),
                         busyMessage = null,
                         statusBannerMessage = "已从 ZIP 导入 ${result.importedCount} 个图标$suffix"
@@ -644,7 +771,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     zipManager.exportPack(
                         outputStream = out,
                         filterPackages = filterPackages,
-                        onlyAiDrawn = onlyAiDrawn
+                        onlyAiDrawn = onlyAiDrawn,
+                        customPrompts = prefsStore.getSavedPromptPresets(),
+                        syncedSettings = prefsStore.exportSyncedSettings()
                     ).getOrThrow()
                 } ?: throw IllegalStateException("无法写入目标文件")
             }
@@ -775,6 +904,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateThemeConfig(config: AppThemeConfig) {
+        prefsStore.saveThemeConfig(config)
+        _uiState.update {
+            it.copy(
+                themeConfig = prefsStore.getThemeConfig(),
+                statusBannerMessage = "已切换外观：${config.themeMode.displayName} / ${config.colorStyle.displayName}"
+            )
+        }
+    }
+
+    fun togglePendingReviewItem(packageName: String) {
+        _uiState.update { state ->
+            state.copy(
+                pendingReviewResults = state.pendingReviewResults.map { item ->
+                    if (item.packageName == packageName) item.copy(selected = !item.selected) else item
+                }
+            )
+        }
+    }
+
+    fun setAllPendingReviewSelected(selected: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                pendingReviewResults = state.pendingReviewResults.map { it.copy(selected = selected) }
+            )
+        }
+    }
+
+    fun applySelectedPendingResults() {
+        val pending = _uiState.value.pendingReviewResults
+        if (pending.isEmpty()) return
+        val toApply = pending.filter { it.selected }
+        if (toApply.isEmpty()) {
+            _uiState.update { it.copy(statusBannerMessage = "请至少勾选一个要替换的图标，或点击放弃") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "正在应用选中的 ${toApply.size} 个图标...") }
+            withContext(Dispatchers.IO) {
+                for (item in toApply) {
+                    repository.saveIcon(
+                        packageName = item.packageName,
+                        bitmap = item.bitmap,
+                        source = item.source,
+                        svgContent = item.svgContent
+                    )
+                }
+            }
+            recyclePendingResults(pending)
+            val refreshed = scanWithWhitelist()
+            val selectedPkg = _uiState.value.selectedApp?.packageName
+            val updatedSelected = selectedPkg?.let { pkg -> refreshed.firstOrNull { it.packageName == pkg } }
+            _uiState.update {
+                it.copy(
+                    apps = refreshed,
+                    selectedApp = updatedSelected ?: it.selectedApp,
+                    pendingReviewResults = emptyList(),
+                    busyMessage = null,
+                    statusBannerMessage = "已应用替换 ${toApply.size} 个图标（跳过 ${pending.size - toApply.size} 个）"
+                )
+            }
+        }
+    }
+
+    fun discardPendingResults() {
+        val pending = _uiState.value.pendingReviewResults
+        recyclePendingResults(pending)
+        _uiState.update {
+            it.copy(
+                pendingReviewResults = emptyList(),
+                statusBannerMessage = "已放弃本次生成的图标预览"
+            )
+        }
+    }
+
+    private fun recyclePendingResults(list: List<PendingIconResult>) {
+        for (item in list) {
+            runCatching {
+                if (!item.bitmap.isRecycled) item.bitmap.recycle()
+            }
+        }
+    }
+
     fun uploadToWebDav(config: WebDavConfig) {
         prefsStore.saveWebDavConfig(config)
         viewModelScope.launch {
@@ -782,7 +994,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(busyMessage = "正在打包并上传图标到 WebDAV...", webDavConfig = savedCfg) }
             val whitelist = if (savedCfg.syncWhitelist) prefsStore.getWhitelistedPackages() else null
             val prompts = if (savedCfg.syncPrompts) prefsStore.getSavedPromptPresets() else null
-            val res = webDavSyncManager.uploadSyncBundle(savedCfg, whitelist, prompts)
+            val syncedSettings = if (savedCfg.syncSettings) prefsStore.exportSyncedSettings() else null
+            val res = webDavSyncManager.uploadSyncBundle(savedCfg, whitelist, prompts, syncedSettings)
             res.onSuccess { count ->
                 val summary = "已上传 $count 个图标"
                 val updated = savedCfg.copy(lastSyncTime = System.currentTimeMillis(), lastSyncSummary = summary)
@@ -811,18 +1024,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 config = savedCfg,
                 iconScale = _uiState.value.hookConfig.iconScale,
                 onWhitelistLoaded = if (savedCfg.syncWhitelist) { incoming -> prefsStore.mergeWhitelist(incoming) } else null,
-                onPromptsLoaded = if (savedCfg.syncPrompts) { incoming -> prefsStore.mergePromptPresets(incoming) } else null
+                onPromptsLoaded = if (savedCfg.syncPrompts) { incoming -> prefsStore.mergePromptPresets(incoming) } else null,
+                onSettingsLoaded = if (savedCfg.syncSettings) { incoming -> prefsStore.applySyncedSettings(incoming) } else null
             )
             res.onSuccess { result ->
                 val refreshed = scanWithWhitelist()
                 val summary = "导入 ${result.importedCount} / 跳过 ${result.skippedCount}" +
                     (if (result.whitelistMerged > 0) "，白名单 +${result.whitelistMerged}" else "") +
-                    (if (result.promptsMerged > 0) "，提示词 +${result.promptsMerged}" else "")
+                    (if (result.promptsMerged > 0) "，提示词 +${result.promptsMerged}" else "") +
+                    (if (result.settingsApplied) "，已同步设置" else "")
                 val updated = savedCfg.copy(lastSyncTime = System.currentTimeMillis(), lastSyncSummary = summary)
                 prefsStore.saveWebDavConfig(updated)
                 _uiState.update {
                     it.copy(
                         apps = refreshed,
+                        hookConfig = prefsStore.getHookConfig(),
+                        themeConfig = prefsStore.getThemeConfig(),
+                        aiConfig = prefsStore.getAiConfig(),
+                        activePromptPresetId = prefsStore.getActivePromptPresetId(),
                         savedPromptPresets = prefsStore.getSavedPromptPresets(),
                         busyMessage = null,
                         webDavConfig = updated,

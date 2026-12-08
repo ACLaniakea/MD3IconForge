@@ -19,7 +19,8 @@ import java.net.URL
 
 data class AiGenerateResult(
     val bitmap: Bitmap,
-    val usage: TokenUsage?
+    val usage: TokenUsage?,
+    val svgContent: String? = null
 )
 
 data class AiTestResult(
@@ -30,7 +31,7 @@ data class AiTestResult(
 class AiIconGenerator(
     private val repository: IconRepository
 ) {
-    suspend fun generateAndSave(
+    suspend fun generatePreview(
         packageName: String,
         appLabel: String,
         originalDrawable: Drawable?,
@@ -67,13 +68,32 @@ class AiIconGenerator(
                 ?: throw IllegalStateException("AI 未返回有效的 <svg>...</svg> 内容")
 
             val bitmap = SvgRenderer.renderToMonochromeBitmap(sanitizedSvg, iconScale)
+            AiGenerateResult(bitmap = bitmap, usage = parsed.usage, svgContent = sanitizedSvg)
+        }
+    }
+
+    suspend fun generateAndSave(
+        packageName: String,
+        appLabel: String,
+        originalDrawable: Drawable?,
+        aiConfig: AiConfig,
+        iconScale: Float,
+        extraInstruction: String = ""
+    ): Result<AiGenerateResult> = withContext(Dispatchers.IO) {
+        generatePreview(
+            packageName = packageName,
+            appLabel = appLabel,
+            originalDrawable = originalDrawable,
+            aiConfig = aiConfig,
+            iconScale = iconScale,
+            extraInstruction = extraInstruction
+        ).onSuccess { res ->
             repository.saveIcon(
                 packageName = packageName,
-                bitmap = bitmap,
+                bitmap = res.bitmap,
                 source = IconSource.AI_SVG,
-                svgContent = sanitizedSvg
+                svgContent = res.svgContent
             )
-            AiGenerateResult(bitmap = bitmap, usage = parsed.usage)
         }
     }
 

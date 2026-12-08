@@ -1,5 +1,7 @@
 package com.md3iconforge.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import java.io.File
 import androidx.activity.ComponentActivity
@@ -8,11 +10,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import com.md3iconforge.app.data.AppThemeMode
 import com.md3iconforge.app.ui.MainScreen
 import com.md3iconforge.app.ui.MainViewModel
 import com.md3iconforge.app.ui.theme.MD3IconForgeTheme
@@ -32,8 +39,36 @@ class MainActivity : ComponentActivity() {
         installCrashLogger()
         enableEdgeToEdge()
         setContent {
-            MD3IconForgeTheme {
-                val state by viewModel.uiState.collectAsState()
+            val state by viewModel.uiState.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val resolvedDark = when (state.themeConfig.themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            LaunchedEffect(resolvedDark) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !resolvedDark
+                controller.isAppearanceLightNavigationBars = !resolvedDark
+            }
+
+            val notifLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { _ -> }
+            LaunchedEffect(Unit) {
+                if (ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+
+            MD3IconForgeTheme(
+                themeMode = state.themeConfig.themeMode,
+                colorStyle = state.themeConfig.colorStyle
+            ) {
                 var pendingExportMode by remember { mutableStateOf(ZipExportMode.ALL) }
 
                 val importZipLauncher = rememberLauncherForActivityResult(

@@ -1,6 +1,9 @@
 package com.md3iconforge.app.sync
 
+import com.md3iconforge.app.data.AppColorStyle
+import com.md3iconforge.app.data.AppThemeMode
 import com.md3iconforge.app.data.PromptPreset
+import com.md3iconforge.app.data.SyncedSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,5 +94,16 @@ class WebDavSyncManagerTest {
         assertTrue(presets.size >= 5)
         assertEquals(presets.size, presets.map { it.id }.distinct().size)
         assertTrue(presets.all { it.isBuiltIn && it.name.isNotBlank() && it.prompt.isNotBlank() })
+    }
+
+    @Test
+    fun `theme mode and color style resolve defaults safely`() {
+        assertEquals(AppThemeMode.DARK, AppThemeMode.fromId("dark"))
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromId("unknown"))
+        assertEquals(AppColorStyle.MONOCHROME, AppColorStyle.fromId("monochrome"))
+        assertEquals(AppColorStyle.DYNAMIC, AppColorStyle.fromId(null))
+        val settings = SyncedSettings()
+        assertEquals(null, settings.hookEnabled)
+        assertEquals(null, settings.themeMode)
     }
 }

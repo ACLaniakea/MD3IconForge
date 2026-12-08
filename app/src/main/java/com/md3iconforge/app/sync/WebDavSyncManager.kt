@@ -1,6 +1,7 @@
 package com.md3iconforge.app.sync
 
 import com.md3iconforge.app.data.PromptPreset
+import com.md3iconforge.app.data.SyncedSettings
 import com.md3iconforge.app.data.WebDavConfig
 import com.md3iconforge.app.pack.ZipIconPackManager
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +59,8 @@ class WebDavSyncManager(
     suspend fun uploadSyncBundle(
         config: WebDavConfig,
         whitelist: Set<String>?,
-        customPrompts: List<PromptPreset>?
+        customPrompts: List<PromptPreset>?,
+        syncedSettings: SyncedSettings? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val targetUrl = buildRemoteFileUrl(config.serverUrl, config.remotePath)
@@ -69,7 +71,8 @@ class WebDavSyncManager(
             val count = zipManager.exportPack(
                 outputStream = baos,
                 whitelist = whitelist,
-                customPrompts = customPrompts
+                customPrompts = customPrompts,
+                syncedSettings = syncedSettings
             ).getOrThrow()
             val payload = baos.toByteArray()
 
@@ -105,7 +108,8 @@ class WebDavSyncManager(
         config: WebDavConfig,
         iconScale: Float,
         onWhitelistLoaded: ((Set<String>) -> Int)? = null,
-        onPromptsLoaded: ((List<PromptPreset>) -> Int)? = null
+        onPromptsLoaded: ((List<PromptPreset>) -> Int)? = null,
+        onSettingsLoaded: ((SyncedSettings) -> Boolean)? = null
     ): Result<ZipIconPackManager.ImportResult> = withContext(Dispatchers.IO) {
         runCatching {
             val targetUrl = buildRemoteFileUrl(config.serverUrl, config.remotePath)
@@ -137,7 +141,8 @@ class WebDavSyncManager(
                 iconScale = iconScale,
                 mergePolicy = config.mergePolicy,
                 onWhitelistLoaded = onWhitelistLoaded,
-                onPromptsLoaded = onPromptsLoaded
+                onPromptsLoaded = onPromptsLoaded,
+                onSettingsLoaded = onSettingsLoaded
             ).getOrThrow()
         }
     }

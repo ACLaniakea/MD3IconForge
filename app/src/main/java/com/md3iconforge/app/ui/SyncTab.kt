@@ -166,6 +166,21 @@ internal fun SyncTab(
                             }
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("同步应用设置与当前提示词", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = draft.syncSettings,
+                            onCheckedChange = {
+                                val next = draft.copy(syncSettings = it)
+                                draft = next
+                                onSaveConfig(next)
+                            }
+                        )
+                    }
                     Text("拉取合并策略", style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(SyncMergePolicy.entries, key = { it.id }) { policy ->
