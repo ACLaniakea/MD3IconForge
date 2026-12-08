@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xposed_scope">
+        <item>com.android.launcher</item>
+        <item>com.google.android.apps.nexuslauncher</item>
+        <item>com.android.launcher3</item>
+        <item>com.miui.home</item>
+        <item>com.mi.android.globallauncher</item>
+        <item>com.oppo.launcher</item>
+        <item>com.oneplus.launcher</item>
+        <item>com.sec.android.app.launcher</item>
+        <item>com.bbk.launcher2</item>
+        <item>com.hihonor.android.launcher</item>
+        <item>com.huawei.android.launcher</item>
+        <item>com.zui.launcher</item>
+        <item>app.lawnchair</item>
+        <item>com.teslacoilsw.launcher</item>
+        <item>com.android.systemui</item>
+        <item>com.android.settings</item>
+    </string-array>
+</resources>

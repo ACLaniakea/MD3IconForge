@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MD3IconForge</string>
+    <string name="xposed_description">使用 AI 生成、第三方图标包或本地转换，将未适配应用图标全局替换为 Material Design 3 单色主题图标。</string>
+</resources>
