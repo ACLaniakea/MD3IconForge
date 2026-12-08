@@ -35,7 +35,7 @@
 1. 从 [Releases](https://github.com/ACLaniakea/MD3IconForge/releases) 下载最新 `APK` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **MD3IconForge** 模块。
 3. 勾选模块作用域（推荐勾选 **系统桌面**、`com.android.launcher` / `com.oppo.launcher`、`系统界面` 及需要接管的应用所在宿主进程），重启桌面或设备。
-4. 打开桌面设置并开启 **主题图标 / 图标跟随壁纸取色**。
+4. 打开系统桌面设置，开启 **主题图标 / 图标跟随壁纸取色**（ColorOS 设备需将桌面图标风格设置为 **「灵感」**，MD3 莫奈配色才会生效）。
 5. 进入 MD3IconForge：
    - 在 **应用** 页筛选「未适配」应用，点击应用即可选择「AI 重绘」「本地转换」「手绘」或「图标包导入」。
    - 长按任意应用可进入多选批量操作模式。
@@ -45,7 +45,7 @@
 
 | 桌面 / ROM | 适配状态 | 说明 |
 | :--- | :--- | :--- |
-| OPPO / OnePlus ColorOS (Android 13-16) | 重点适配 | 拦截 `OplusUXIconLoader` 与桌面数据库缓存，支持清理 `app_icons.db` 并重启桌面 |
+| OPPO / OnePlus ColorOS (Android 13-16) | 重点适配 | 需将桌面图标风格设为 **「灵感」**；模块会拦截 `OplusUXIconLoader` 与桌面数据库缓存，支持清理 `app_icons.db` 并重启桌面 |
 | 小米 HyperOS / MIUI | 基础适配 | 已内置适配器框架，部分桌面缓存路径待更多机型验证 |
 | 三星 One UI | 基础适配 | 已内置适配器框架，支持通用 `AdaptiveIconDrawable` 单色层注入 |
 | 类原生 AOSP / Pixel Launcher | 通用支持 | 支持标准 `AdaptiveIconDrawable` 单色层与强制 Monet 模式 |
