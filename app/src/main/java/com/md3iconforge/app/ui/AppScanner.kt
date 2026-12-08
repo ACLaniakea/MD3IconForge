@@ -18,7 +18,9 @@ class AppScanner(
         val mainIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-        val resolved = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val resolved = runCatching {
+            pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        }.getOrDefault(emptyList())
         val sources = repository.getAllSources()
         val seen = linkedMapOf<String, AppEntry>()
 
@@ -28,9 +30,11 @@ class AppScanner(
 
             val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg)
             val drawable = runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
-            val hasNativeMono = (drawable as? AdaptiveIconDrawable)?.monochrome != null
+            val hasNativeMono = runCatching {
+                (drawable as? AdaptiveIconDrawable)?.monochrome != null
+            }.getOrDefault(false)
             val hasCustom = repository.hasCustomIcon(pkg)
-            val preview = if (hasCustom) repository.loadPreviewBitmap(pkg) else null
+            val preview = if (hasCustom) runCatching { repository.loadPreviewBitmap(pkg) }.getOrNull() else null
 
             seen[pkg] = AppEntry(
                 packageName = pkg,

@@ -1,5 +1,15 @@
 # 更新日志
 
+## v1.0.0-beta.2 (2026-12-09)
+
+启动稳定性加固版本，修复部分设备与 ROM 上首次打开白屏闪退的潜在问题。
+
+### 修复与改进
+- **动态取色兜底**：`MD3IconForgeTheme` 在读取系统 Monet 动态色失败时自动回退到标准 Material 3 浅色/深色配色。
+- **跨进程配置兼容**：`PrefsStore` 打开 `MODE_WORLD_READABLE` 时放宽异常捕获范围，兼容更多 Xposed 分支环境。
+- **启动扫描防崩溃**：为 `MainViewModel.refreshAll()`、`AppScanner` 及 `ApkIconPackImporter.discoverIconPacks()` 补充异常保护，防止个别残缺图标包或 ROM 权限限制导致应用闪退。
+- **崩溃日志记录**：在 `MainActivity` 注入轻量未捕获异常记录器，发生意外崩溃时自动保存堆栈到私有目录 `files/last_crash.txt` 以便排查。
+
 ## v1.0.0-beta.1 (2026-12-08)
 
 首个公开测试版，包含完整核心链路与多设备同步能力。

@@ -116,21 +116,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAll() {
         viewModelScope.launch {
             _uiState.update { it.copy(isScanning = true, rootState = RootCheckState.CHECKING) }
-            val scale = _uiState.value.hookConfig.iconScale
-            val rootGranted = withContext(Dispatchers.IO) {
-                repository.syncExistingIconsToPrefs(scale)
-                RootHelper.checkRootGranted()
-            }
-            val apps = scanWithWhitelist()
-            val packs = apkImporter.discoverIconPacks()
-            _uiState.update {
-                it.copy(
-                    isModuleActive = ModuleStatus.isModuleActive(),
-                    rootState = if (rootGranted) RootCheckState.GRANTED else RootCheckState.DENIED,
-                    isScanning = false,
-                    apps = apps,
-                    iconPacks = packs
-                )
+            try {
+                val scale = _uiState.value.hookConfig.iconScale
+                val rootGranted = withContext(Dispatchers.IO) {
+                    runCatching { repository.syncExistingIconsToPrefs(scale) }
+                    RootHelper.checkRootGranted()
+                }
+                val apps = scanWithWhitelist()
+                val packs = apkImporter.discoverIconPacks()
+                _uiState.update {
+                    it.copy(
+                        isModuleActive = ModuleStatus.isModuleActive(),
+                        rootState = if (rootGranted) RootCheckState.GRANTED else RootCheckState.DENIED,
+                        isScanning = false,
+                        apps = apps,
+                        iconPacks = packs
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isScanning = false,
+                        statusBannerMessage = "初始化扫描失败: ${t.message ?: t.javaClass.simpleName}"
+                    )
+                }
             }
         }
     }

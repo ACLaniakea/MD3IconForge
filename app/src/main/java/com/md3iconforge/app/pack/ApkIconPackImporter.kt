@@ -23,11 +23,13 @@ class ApkIconPackImporter(
         val seen = linkedMapOf<String, InstalledIconPack>()
         for (action in ICON_PACK_ACTIONS) {
             val intent = Intent(action)
-            val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            val resolved = runCatching {
+                pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            }.getOrDefault(emptyList())
             for (info in resolved) {
                 val pkg = info.activityInfo?.packageName ?: continue
                 if (pkg == context.packageName || seen.containsKey(pkg)) continue
-                val label = info.loadLabel(pm)?.toString() ?: pkg
+                val label = runCatching { info.loadLabel(pm)?.toString() }.getOrNull() ?: pkg
                 val icon = runCatching { info.loadIcon(pm) }.getOrNull()
                 seen[pkg] = InstalledIconPack(pkg, label, icon)
             }

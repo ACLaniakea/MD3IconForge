@@ -16,7 +16,7 @@ class PrefsStore(context: Context) {
         return try {
             @Suppress("DEPRECATION")
             context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
-        } catch (_: SecurityException) {
+        } catch (_: Throwable) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         }
     }

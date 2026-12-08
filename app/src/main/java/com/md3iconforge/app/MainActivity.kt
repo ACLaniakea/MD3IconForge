@@ -1,6 +1,7 @@
 package com.md3iconforge.app
 
 import android.os.Bundle
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLogger()
         enableEdgeToEdge()
         setContent {
             MD3IconForgeTheme {
@@ -94,5 +96,26 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private fun installCrashLogger() {
+        if (crashLoggerInstalled) return
+        crashLoggerInstalled = true
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        val crashFile = File(filesDir, "last_crash.txt")
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                crashFile.writeText(
+                    "thread=${thread.name}\n${throwable.stackTraceToString()}",
+                    Charsets.UTF_8
+                )
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var crashLoggerInstalled = false
     }
 }
