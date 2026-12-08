@@ -14,7 +14,9 @@ import com.md3iconforge.app.icon.SvgSanitizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 
 data class AiGenerateResult(
@@ -161,28 +163,45 @@ class AiIconGenerator(
 
     private fun executeHttpPost(config: AiConfig, jsonBody: String): String {
         val url = URL(AiPayloadHelper.buildEndpointUrl(config))
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 60_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            applyAuthHeaders(this, config)
-        }
-        return try {
-            conn.outputStream.use { os ->
-                os.write(jsonBody.toByteArray(Charsets.UTF_8))
+        val backoffs = longArrayOf(1500L, 3000L)
+        var lastError: Throwable? = null
+        for (attempt in 0..backoffs.size) {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                applyAuthHeaders(this, config)
             }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code: ${body.take(300)}")
+            try {
+                conn.outputStream.use { os ->
+                    os.write(jsonBody.toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code in 200..299) {
+                    return body
+                }
+                val err = IllegalStateException("HTTP $code: ${body.take(300)}")
+                val retryable = code == 429 || code >= 500
+                if (!retryable || attempt >= backoffs.size) {
+                    throw err
+                }
+                lastError = err
+            } catch (e: SocketTimeoutException) {
+                lastError = e
+                if (attempt >= backoffs.size) throw e
+            } catch (e: IOException) {
+                lastError = e
+                if (attempt >= backoffs.size) throw e
+            } finally {
+                conn.disconnect()
             }
-            body
-        } finally {
-            conn.disconnect()
+            Thread.sleep(backoffs[attempt])
         }
+        throw lastError ?: IllegalStateException("AI 请求失败")
     }
 
     private fun applyAuthHeaders(conn: HttpURLConnection, config: AiConfig) {

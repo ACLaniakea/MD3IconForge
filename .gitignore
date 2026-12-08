@@ -10,6 +10,8 @@ local.properties
 *.iml
 
 # Keystores & APKs
+keystore/
+keystore.properties
 *.jks
 *.keystore
 *.apk

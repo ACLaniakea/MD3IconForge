@@ -13,7 +13,10 @@ class AppScanner(
     private val context: Context,
     private val repository: IconRepository
 ) {
-    suspend fun scanLaunchableApps(whitelistedPackages: Set<String> = emptySet()): List<AppEntry> = withContext(Dispatchers.IO) {
+    suspend fun scanLaunchableApps(
+        whitelistedPackages: Set<String> = emptySet(),
+        perAppScales: Map<String, Float> = emptyMap()
+    ): List<AppEntry> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -44,7 +47,8 @@ class AppScanner(
                 hasCustomIcon = hasCustom,
                 customSource = sources[pkg],
                 customPreviewBitmap = preview,
-                isWhitelisted = whitelistedPackages.contains(pkg)
+                isWhitelisted = whitelistedPackages.contains(pkg),
+                customScale = perAppScales[pkg]
             )
         }
 

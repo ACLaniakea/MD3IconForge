@@ -104,6 +104,7 @@ import com.md3iconforge.app.data.AiPreset
 import com.md3iconforge.app.data.AiProviderType
 import com.md3iconforge.app.data.AppEntry
 import com.md3iconforge.app.data.HookMode
+import com.md3iconforge.app.data.IconSource
 import com.md3iconforge.app.data.InstalledIconPack
 import com.md3iconforge.app.data.PendingIconResult
 import com.md3iconforge.app.data.PromptPreset
@@ -356,10 +357,12 @@ fun MainScreen(
         ModalBottomSheet(onDismissRequest = { viewModel.selectApp(null) }) {
             AppDetailSheet(
                 app = selected,
+                globalScale = state.hookConfig.iconScale,
                 lastTokenLog = lastToken,
                 promptPresets = PromptPreset.BUILT_IN_PRESETS + state.savedPromptPresets,
                 activePromptPresetId = state.activePromptPresetId,
                 onSelectPromptPreset = { viewModel.selectPromptPreset(it) },
+                onUpdatePerAppScale = { s -> viewModel.updatePerAppScale(selected, s) },
                 onGenerateAi = { extra -> viewModel.generateWithAi(selected, extra) },
                 onConvertLocal = { viewModel.convertLocally(selected) },
                 onOpenDrawEditor = { editingAppForDraw = selected },
@@ -390,7 +393,10 @@ fun MainScreen(
     if (state.pendingReviewResults.isNotEmpty()) {
         RedrawReviewDialog(
             items = state.pendingReviewResults,
+            failedCount = state.lastFailedAiPackages.size,
             onToggleItem = { viewModel.togglePendingReviewItem(it) },
+            onRetryItem = { viewModel.retryPendingReviewItem(it) },
+            onRetryFailed = { viewModel.retryFailedBatchAi() },
             onSelectAll = { viewModel.setAllPendingReviewSelected(true) },
             onSelectNone = { viewModel.setAllPendingReviewSelected(false) },
             onApply = { viewModel.applySelectedPendingResults() },
@@ -1004,10 +1010,12 @@ private fun BatchBarActionItem(
 @Composable
 private fun AppDetailSheet(
     app: AppEntry,
+    globalScale: Float,
     lastTokenLog: TokenLogEntry?,
     promptPresets: List<PromptPreset>,
     activePromptPresetId: String?,
     onSelectPromptPreset: (PromptPreset) -> Unit,
+    onUpdatePerAppScale: (Float?) -> Unit,
     onGenerateAi: (extraInstruction: String) -> Unit,
     onConvertLocal: () -> Unit,
     onOpenDrawEditor: () -> Unit,
@@ -1015,6 +1023,9 @@ private fun AppDetailSheet(
     onReset: () -> Unit
 ) {
     var extraInstruction by remember(app.packageName) { mutableStateOf("") }
+    var scaleDraft by remember(app.packageName, app.customScale, globalScale) {
+        mutableStateOf(app.customScale ?: globalScale)
+    }
 
     Column(
         modifier = Modifier
@@ -1107,6 +1118,30 @@ private fun AppDetailSheet(
         }
 
         if (app.hasCustomIcon) {
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val scaleLabel = if (app.customScale != null) {
+                    "独立缩放：${(scaleDraft * 100).toInt()}%"
+                } else {
+                    "独立缩放：跟随全局（${(globalScale * 100).toInt()}%）"
+                }
+                Text(scaleLabel, style = MaterialTheme.typography.labelMedium)
+                if (app.customScale != null) {
+                    TextButton(onClick = { onUpdatePerAppScale(null) }) {
+                        Text("恢复全局")
+                    }
+                }
+            }
+            Slider(
+                value = scaleDraft,
+                onValueChange = { scaleDraft = it },
+                onValueChangeFinished = { onUpdatePerAppScale(scaleDraft) },
+                valueRange = 0.30f..0.68f
+            )
             OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
@@ -1249,7 +1284,10 @@ private fun BusyOverlay(
 @Composable
 private fun RedrawReviewDialog(
     items: List<PendingIconResult>,
+    failedCount: Int,
     onToggleItem: (String) -> Unit,
+    onRetryItem: (String) -> Unit,
+    onRetryFailed: () -> Unit,
     onSelectAll: () -> Unit,
     onSelectNone: () -> Unit,
     onApply: () -> Unit,
@@ -1272,6 +1310,16 @@ private fun RedrawReviewDialog(
                         Text("全不选")
                     }
                 }
+                if (failedCount > 0) {
+                    FilledTonalButton(
+                        onClick = onRetryFailed,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("重试失败项 ($failedCount)")
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1285,20 +1333,32 @@ private fun RedrawReviewDialog(
                                 .clickable { onToggleItem(item.packageName) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Checkbox(
                                 checked = item.selected,
                                 onCheckedChange = { onToggleItem(item.packageName) }
                             )
-                            OriginalIconThumb(drawable = item.originalDrawable, sizeDp = 36)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                OriginalIconThumb(drawable = item.originalDrawable, sizeDp = 32)
+                                Text("原图", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (item.existingPreviewBitmap != null) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    MonetPreviewThumb(bitmap = item.existingPreviewBitmap, sizeDp = 34)
+                                    Text("当前", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(14.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            MonetPreviewThumb(bitmap = item.bitmap, sizeDp = 40)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                MonetPreviewThumb(bitmap = item.bitmap, sizeDp = 36)
+                                Text("新版", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = item.appLabel,
@@ -1312,6 +1372,23 @@ private fun RedrawReviewDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            if (item.source == IconSource.AI_SVG) {
+                                IconButton(
+                                    onClick = { onRetryItem(item.packageName) },
+                                    enabled = !item.isRetrying,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    if (item.isRetrying) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "重抽",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                         HorizontalDivider()

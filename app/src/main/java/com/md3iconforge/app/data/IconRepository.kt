@@ -108,11 +108,13 @@ class IconRepository(
     @Synchronized
     fun syncExistingIconsToPrefs(
         iconScale: Float = 0.46f,
-        forceRerenderSvg: Boolean = false
+        forceRerenderSvg: Boolean = false,
+        perAppScales: Map<String, Float> = emptyMap()
     ): Int {
         val saved = listSavedPackages()
         var rerendered = 0
         for (pkg in saved) {
+            val effectiveScale = perAppScales[pkg] ?: iconScale
             val pngFile = getPngFile(pkg)
             val svgFile = getSvgFile(pkg)
             val needsRerender = svgFile != null && svgFile.exists() && (
@@ -121,7 +123,7 @@ class IconRepository(
             if (needsRerender && svgFile != null && pngFile != null) {
                 runCatching {
                     val svg = svgFile.readText(Charsets.UTF_8)
-                    val bmp = SvgRenderer.renderToMonochromeBitmap(svg, iconScale)
+                    val bmp = SvgRenderer.renderToMonochromeBitmap(svg, effectiveScale)
                     FileOutputStream(pngFile).use { out ->
                         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
                     }

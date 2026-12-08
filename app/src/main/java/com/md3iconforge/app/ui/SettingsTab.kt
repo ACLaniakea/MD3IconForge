@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -39,7 +41,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -69,6 +73,9 @@ internal fun SettingsTab(state: MainUiState, viewModel: MainViewModel) {
     var showApiKey by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSavePromptDialog by remember { mutableStateOf(false) }
+    var showCrashLogDialog by remember { mutableStateOf(false) }
+    var crashLogText by remember { mutableStateOf<String?>(null) }
+    val clipboard = LocalClipboardManager.current
 
     val allPromptPresets = remember(state.savedPromptPresets) {
         PromptPreset.BUILT_IN_PRESETS + state.savedPromptPresets
@@ -333,6 +340,17 @@ internal fun SettingsTab(state: MainUiState, viewModel: MainViewModel) {
                     }
                 }
 
+                Text("批量并发数", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(1, 2, 3, 4), key = { it }) { count ->
+                        FilterChip(
+                            selected = aiDraft.concurrency == count,
+                            onClick = { aiDraft = aiDraft.copy(concurrency = count) },
+                            label = { Text("${count} 路") }
+                        )
+                    }
+                }
+
                 Button(
                     onClick = { viewModel.updateAiConfig(aiDraft) },
                     modifier = Modifier.fillMaxWidth()
@@ -512,6 +530,21 @@ internal fun SettingsTab(state: MainUiState, viewModel: MainViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedButton(
+                    onClick = { viewModel.checkForUpdates(versionName) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("检查新版本")
+                }
+                OutlinedButton(
+                    onClick = {
+                        crashLogText = viewModel.readLastCrashLog()
+                        showCrashLogDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("查看最近崩溃日志")
+                }
+                OutlinedButton(
                     onClick = {
                         runCatching {
                             val intent = Intent(
@@ -627,6 +660,74 @@ internal fun SettingsTab(state: MainUiState, viewModel: MainViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { showSavePromptDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showCrashLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showCrashLogDialog = false },
+            title = { Text("最近崩溃日志") },
+            text = {
+                val content = crashLogText
+                if (content.isNullOrBlank()) {
+                    Text("暂无崩溃记录。", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(content, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                if (!crashLogText.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(crashLogText.orEmpty()))
+                            showCrashLogDialog = false
+                        }
+                    ) { Text("复制日志") }
+                } else {
+                    TextButton(onClick = { showCrashLogDialog = false }) { Text("关闭") }
+                }
+            },
+            dismissButton = {
+                if (!crashLogText.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            viewModel.clearLastCrashLog()
+                            crashLogText = null
+                            showCrashLogDialog = false
+                        }
+                    ) { Text("清空") }
+                }
+            }
+        )
+    }
+
+    val updateInfo = state.latestUpdateInfo
+    if (updateInfo != null) {
+        val ctx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissUpdateDialog() },
+            title = { Text("发现新版本 ${updateInfo.first}") },
+            text = { Text("GitHub 上已发布新版本 ${updateInfo.first}，是否前往下载页面查看？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.second)))
+                        }
+                        viewModel.dismissUpdateDialog()
+                    }
+                ) { Text("前往下载") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissUpdateDialog() }) { Text("稍后") }
             }
         )
     }

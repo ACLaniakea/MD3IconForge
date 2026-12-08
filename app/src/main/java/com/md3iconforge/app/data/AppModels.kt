@@ -68,7 +68,8 @@ data class AiConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val model: String = "gpt-4o",
-    val customPrompt: String = DEFAULT_AI_PROMPT
+    val customPrompt: String = DEFAULT_AI_PROMPT,
+    val concurrency: Int = 2
 ) {
     companion object {
         const val DEFAULT_AI_PROMPT =
@@ -94,7 +95,8 @@ data class AppEntry(
     val hasCustomIcon: Boolean,
     val customSource: IconSource? = null,
     val customPreviewBitmap: Bitmap? = null,
-    val isWhitelisted: Boolean = false
+    val isWhitelisted: Boolean = false,
+    val customScale: Float? = null
 )
 
 data class InstalledIconPack(
@@ -278,5 +280,7 @@ data class PendingIconResult(
     val bitmap: Bitmap,
     val svgContent: String?,
     val source: IconSource,
+    val existingPreviewBitmap: Bitmap? = null,
+    val isRetrying: Boolean = false,
     val selected: Boolean = true
 )

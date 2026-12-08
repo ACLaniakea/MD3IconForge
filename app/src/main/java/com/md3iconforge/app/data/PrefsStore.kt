@@ -62,7 +62,8 @@ class PrefsStore(context: Context) {
             apiKey = prefs.getString(KEY_AI_API_KEY, "") ?: "",
             model = prefs.getString(KEY_AI_MODEL, "gpt-4o") ?: "gpt-4o",
             customPrompt = prefs.getString(KEY_AI_PROMPT, AiConfig.DEFAULT_AI_PROMPT)
-                ?: AiConfig.DEFAULT_AI_PROMPT
+                ?: AiConfig.DEFAULT_AI_PROMPT,
+            concurrency = prefs.getInt(KEY_AI_CONCURRENCY, 2).coerceIn(1, 4)
         )
     }
 
@@ -73,6 +74,7 @@ class PrefsStore(context: Context) {
             .putString(KEY_AI_API_KEY, config.apiKey.trim())
             .putString(KEY_AI_MODEL, config.model.trim())
             .putString(KEY_AI_PROMPT, config.customPrompt.trim())
+            .putInt(KEY_AI_CONCURRENCY, config.concurrency.coerceIn(1, 4))
             .apply()
     }
 
@@ -505,6 +507,44 @@ class PrefsStore(context: Context) {
         prefs.edit().putBoolean(KEY_FIRST_RUN_ENV_CHECK_DONE, true).apply()
     }
 
+    @Synchronized
+    fun getAllPerAppScales(): Map<String, Float> {
+        val raw = prefs.getString(KEY_PER_APP_SCALES_JSON, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val result = mutableMapOf<String, Float>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val pkg = keys.next()
+                val v = obj.optDouble(pkg, -1.0).toFloat()
+                if (v in 0.30f..0.68f) {
+                    result[pkg] = v
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun getPerAppScale(packageName: String): Float? = getAllPerAppScales()[packageName]
+
+    @Synchronized
+    fun setPerAppScale(packageName: String, scale: Float?) {
+        val raw = prefs.getString(KEY_PER_APP_SCALES_JSON, null)
+        val obj = try {
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        if (scale == null) {
+            obj.remove(packageName)
+        } else {
+            obj.put(packageName, scale.coerceIn(0.30f, 0.68f).toDouble())
+        }
+        prefs.edit().putString(KEY_PER_APP_SCALES_JSON, obj.toString()).apply()
+    }
+
     fun exportSyncedSettings(): SyncedSettings {
         val hook = getHookConfig()
         val theme = getThemeConfig()
@@ -579,6 +619,8 @@ class PrefsStore(context: Context) {
         private const val KEY_AI_API_KEY = "ai_api_key"
         private const val KEY_AI_MODEL = "ai_model"
         private const val KEY_AI_PROMPT = "ai_prompt"
+        private const val KEY_AI_CONCURRENCY = "ai_concurrency"
+        private const val KEY_PER_APP_SCALES_JSON = "per_app_scales_json"
 
         private const val KEY_TOKEN_CALLS = "token_calls"
         private const val KEY_TOKEN_PROMPT_TOTAL = "token_prompt_total"
