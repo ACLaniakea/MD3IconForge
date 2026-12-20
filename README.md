@@ -3,6 +3,8 @@
 基于 LSPosed 与 Material You (Android 13+) 的桌面图标单色化重绘与适配模块。通过多种方式为未适配原生单色图标的应用补全高质量单色层，让系统桌面在开启「主题图标 / Material You 取色」后保持统一视觉风格。
 
 > 当前最新版本为 **`v1.0.1` 正式版**，欢迎反馈兼容问题与改进建议。
+>
+> **兼容提示**：目前仅在 **ColorOS 系统桌面「灵感」图标风格** 下实测生效，其它图标风格、系统 ROM 与第三方桌面均为实验性支持（未实测）。
 
 ## 核心功能
 
@@ -45,10 +47,11 @@
 
 | 桌面 / ROM | 适配状态 | 说明 |
 | :--- | :--- | :--- |
-| OPPO / OnePlus ColorOS (Android 13-16) | 重点适配 | 需将桌面图标风格设为 **「灵感」**；模块会拦截 `OplusUXIconLoader` 与桌面数据库缓存，支持清理 `app_icons.db` 并重启桌面 |
-| 小米 HyperOS / MIUI | 基础适配 | 已内置适配器框架，部分桌面缓存路径待更多机型验证 |
-| 三星 One UI | 基础适配 | 已内置适配器框架，支持通用 `AdaptiveIconDrawable` 单色层注入 |
-| 类原生 AOSP / Pixel Launcher | 通用支持 | 支持标准 `AdaptiveIconDrawable` 单色层与强制 Monet 模式 |
+| OPPO / OnePlus ColorOS（系统桌面 + 灵感图标） | 已实测生效 | 需将桌面图标风格设为 **「灵感」**；拦截 `OplusUXIconLoader` 与桌面数据库缓存，支持清理 `app_icons.db` 并重启桌面 |
+| ColorOS 非灵感风格 / 其它第三方桌面 | 实验性（未实测） | 尚未验证实际替换与取色效果 |
+| 小米 HyperOS / MIUI | 实验性（未实测） | 仅内置基础适配器框架，待实机验证 |
+| 三星 One UI | 实验性（未实测） | 仅内置基础适配器框架，待实机验证 |
+| 类原生 AOSP / Pixel Launcher | 实验性（未实测） | 理论支持标准 `AdaptiveIconDrawable` 单色层注入，待实机验证 |
 
 ## 文档索引
 
