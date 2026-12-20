@@ -301,7 +301,7 @@ fun MainScreen(
                 BusyOverlay(
                     message = state.busyMessage,
                     progress = state.batchProgress,
-                    onCancel = if (state.batchProgress != null) {
+                    onCancel = if (state.batchProgress != null || state.canCancelBusy) {
                         { viewModel.cancelBatch() }
                     } else null
                 )
@@ -363,11 +363,23 @@ fun MainScreen(
                 activePromptPresetId = state.activePromptPresetId,
                 onSelectPromptPreset = { viewModel.selectPromptPreset(it) },
                 onUpdatePerAppScale = { s -> viewModel.updatePerAppScale(selected, s) },
-                onGenerateAi = { extra -> viewModel.generateWithAi(selected, extra) },
-                onConvertLocal = { viewModel.convertLocally(selected) },
-                onOpenDrawEditor = { editingAppForDraw = selected },
+                onGenerateAi = { extra ->
+                    viewModel.selectApp(null)
+                    viewModel.generateWithAi(selected, extra)
+                },
+                onConvertLocal = {
+                    viewModel.selectApp(null)
+                    viewModel.convertLocally(selected)
+                },
+                onOpenDrawEditor = {
+                    viewModel.selectApp(null)
+                    editingAppForDraw = selected
+                },
                 onToggleWhitelist = { viewModel.toggleWhitelist(selected) },
-                onReset = { viewModel.resetCustomIcon(selected) }
+                onReset = {
+                    viewModel.selectApp(null)
+                    viewModel.resetCustomIcon(selected)
+                }
             )
         }
     }

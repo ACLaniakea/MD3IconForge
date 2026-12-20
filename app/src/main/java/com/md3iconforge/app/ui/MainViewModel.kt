@@ -85,6 +85,7 @@ data class MainUiState(
     val currentOemName: String = OemRegistry.detectCurrent().displayName,
     val presetOemAdapters: List<OemAdapter> = OemRegistry.adaptersWithWhitelistPreset(),
     val busyMessage: String? = null,
+    val canCancelBusy: Boolean = false,
     val batchProgress: Pair<Int, Int>? = null,
     val statusBannerMessage: String? = null,
     val selectedApp: AppEntry? = null,
@@ -231,51 +232,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun generateWithAi(app: AppEntry, extraInstruction: String = "") {
-        viewModelScope.launch {
+        batchJob?.cancel()
+        batchJob = viewModelScope.launch {
             recyclePendingResults(_uiState.value.pendingReviewResults)
             _uiState.update {
                 it.copy(
+                    selectedApp = null,
                     busyMessage = "正在为 ${app.label} 生成 MD3 图标...",
+                    canCancelBusy = true,
                     pendingReviewResults = emptyList()
                 )
             }
-            val effectiveScale = prefsStore.getPerAppScale(app.packageName) ?: _uiState.value.hookConfig.iconScale
-            val result = aiGenerator.generatePreview(
-                packageName = app.packageName,
-                appLabel = app.label,
-                originalDrawable = app.originalDrawable,
-                aiConfig = _uiState.value.aiConfig,
-                iconScale = effectiveScale,
-                extraInstruction = extraInstruction
+            notificationHelper.showProgress(
+                title = "MD3IconForge AI 重绘中",
+                current = 0,
+                total = 1,
+                detail = "正在生成: ${app.label}"
             )
-            result.onSuccess { gen ->
-                gen.usage?.let { usage ->
-                    recordToken(app.label, app.packageName, _uiState.value.aiConfig.model, usage)
-                }
-                val tokenSuffix = gen.usage?.let { "（消耗 ${it.totalTokens} tokens）" }.orEmpty()
-                val pending = PendingIconResult(
+            try {
+                val effectiveScale = prefsStore.getPerAppScale(app.packageName) ?: _uiState.value.hookConfig.iconScale
+                val result = aiGenerator.generatePreview(
                     packageName = app.packageName,
                     appLabel = app.label,
                     originalDrawable = app.originalDrawable,
-                    bitmap = gen.bitmap,
-                    svgContent = gen.svgContent,
-                    source = IconSource.AI_SVG,
-                    existingPreviewBitmap = app.customPreviewBitmap,
-                    selected = true
+                    aiConfig = _uiState.value.aiConfig,
+                    iconScale = effectiveScale,
+                    extraInstruction = extraInstruction
                 )
-                _uiState.update {
-                    it.copy(
-                        busyMessage = null,
-                        pendingReviewResults = listOf(pending),
-                        lastFailedAiPackages = emptyList(),
-                        statusBannerMessage = "${app.label} 已生成预览$tokenSuffix，请确认是否替换"
+                result.onSuccess { gen ->
+                    gen.usage?.let { usage ->
+                        recordToken(app.label, app.packageName, _uiState.value.aiConfig.model, usage)
+                    }
+                    val tokenSuffix = gen.usage?.let { "（消耗 ${it.totalTokens} tokens）" }.orEmpty()
+                    notificationHelper.showComplete(
+                        title = "AI 重绘完成",
+                        summary = "${app.label} 已生成预览，点击返回确认"
                     )
+                    val pending = PendingIconResult(
+                        packageName = app.packageName,
+                        appLabel = app.label,
+                        originalDrawable = app.originalDrawable,
+                        bitmap = gen.bitmap,
+                        svgContent = gen.svgContent,
+                        source = IconSource.AI_SVG,
+                        existingPreviewBitmap = app.customPreviewBitmap,
+                        selected = true
+                    )
+                    _uiState.update {
+                        it.copy(
+                            busyMessage = null,
+                            canCancelBusy = false,
+                            pendingReviewResults = listOf(pending),
+                            lastFailedAiPackages = emptyList(),
+                            statusBannerMessage = "${app.label} 已生成预览$tokenSuffix，请确认是否替换"
+                        )
+                    }
+                }.onFailure { err ->
+                    notificationHelper.cancel()
+                    _uiState.update {
+                        it.copy(
+                            busyMessage = null,
+                            canCancelBusy = false,
+                            statusBannerMessage = "AI 生成失败: ${err.message}"
+                        )
+                    }
                 }
-            }.onFailure { err ->
+            } catch (_: CancellationException) {
+                notificationHelper.cancel()
                 _uiState.update {
                     it.copy(
                         busyMessage = null,
-                        statusBannerMessage = "AI 生成失败: ${err.message}"
+                        canCancelBusy = false,
+                        statusBannerMessage = "已取消 ${app.label} 的 AI 生成"
                     )
                 }
             }
@@ -333,9 +361,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun convertLocally(app: AppEntry) {
-        val drawable = app.originalDrawable ?: return
+        val drawable = app.originalDrawable
+        if (drawable == null) {
+            _uiState.update {
+                it.copy(
+                    selectedApp = null,
+                    statusBannerMessage = "无法读取 ${app.label} 的原始图标"
+                )
+            }
+            return
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(busyMessage = "正在本地转换 ${app.label}...") }
+            _uiState.update { it.copy(selectedApp = null, busyMessage = "正在本地转换 ${app.label}...") }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val effectiveScale = prefsStore.getPerAppScale(app.packageName) ?: _uiState.value.hookConfig.iconScale
@@ -359,6 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetCustomIcon(app: AppEntry) {
         viewModelScope.launch {
+            _uiState.update { it.copy(selectedApp = null) }
             withContext(Dispatchers.IO) {
                 repository.deleteIcon(app.packageName)
             }
