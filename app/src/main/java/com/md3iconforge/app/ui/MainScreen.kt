@@ -95,8 +95,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import com.md3iconforge.app.data.AiConfig
@@ -402,17 +404,32 @@ fun MainScreen(
         )
     }
 
-    if (state.pendingReviewResults.isNotEmpty()) {
+    if (state.busyMessage == null && state.pendingReviewResults.isNotEmpty()) {
         RedrawReviewDialog(
             items = state.pendingReviewResults,
             failedCount = state.lastFailedAiPackages.size,
             onToggleItem = { viewModel.togglePendingReviewItem(it) },
             onRetryItem = { viewModel.retryPendingReviewItem(it) },
+            onCancelRetry = { viewModel.cancelPendingRetry(it) },
             onRetryFailed = { viewModel.retryFailedBatchAi() },
             onSelectAll = { viewModel.setAllPendingReviewSelected(true) },
             onSelectNone = { viewModel.setAllPendingReviewSelected(false) },
             onApply = { viewModel.applySelectedPendingResults() },
             onDiscard = { viewModel.discardPendingResults() }
+        )
+    } else if (state.busyMessage == null && state.lastFailedAiPackages.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { viewModel.discardPendingResults() },
+            title = { Text("AI 重绘未成功") },
+            text = {
+                Text("有 ${state.lastFailedAiPackages.size} 个应用未能生成图标。请检查网络和 AI 配置后重试。")
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.retryFailedBatchAi() }) { Text("重试失败项") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.discardPendingResults() }) { Text("关闭") }
+            }
         )
     }
 
@@ -1256,20 +1273,16 @@ private fun BusyOverlay(
     progress: Pair<Int, Int>?,
     onCancel: (() -> Unit)?
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f))
-            .clickable(enabled = false) {},
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
     ) {
         Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(32.dp)
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1282,7 +1295,12 @@ private fun BusyOverlay(
                 } else {
                     CircularProgressIndicator()
                 }
-                Text(message, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = message,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 if (onCancel != null) {
                     TextButton(onClick = onCancel) {
                         Text("取消")
@@ -1299,6 +1317,7 @@ private fun RedrawReviewDialog(
     failedCount: Int,
     onToggleItem: (String) -> Unit,
     onRetryItem: (String) -> Unit,
+    onCancelRetry: (String) -> Unit,
     onRetryFailed: () -> Unit,
     onSelectAll: () -> Unit,
     onSelectNone: () -> Unit,
@@ -1306,8 +1325,9 @@ private fun RedrawReviewDialog(
     onDiscard: () -> Unit
 ) {
     val selectedCount = items.count { it.selected }
+    val retrying = items.any { it.isRetrying }
     AlertDialog(
-        onDismissRequest = onDiscard,
+        onDismissRequest = { if (!retrying) onDiscard() },
         title = { Text("确认替换生成的图标（$selectedCount / ${items.size}）") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1325,6 +1345,7 @@ private fun RedrawReviewDialog(
                 if (failedCount > 0) {
                     FilledTonalButton(
                         onClick = onRetryFailed,
+                        enabled = !retrying,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1387,12 +1408,15 @@ private fun RedrawReviewDialog(
                             }
                             if (item.source == IconSource.AI_SVG) {
                                 IconButton(
-                                    onClick = { onRetryItem(item.packageName) },
-                                    enabled = !item.isRetrying,
+                                    onClick = {
+                                        if (item.isRetrying) onCancelRetry(item.packageName)
+                                        else onRetryItem(item.packageName)
+                                    },
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     if (item.isRetrying) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                        Icon(Icons.Default.Close, contentDescription = "取消重抽", modifier = Modifier.size(16.dp))
                                     } else {
                                         Icon(
                                             imageVector = Icons.Default.Refresh,
@@ -1411,13 +1435,13 @@ private fun RedrawReviewDialog(
         confirmButton = {
             Button(
                 onClick = onApply,
-                enabled = selectedCount > 0
+                enabled = selectedCount > 0 && !retrying
             ) {
                 Text("应用选中 ($selectedCount)")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDiscard) {
+            TextButton(onClick = onDiscard, enabled = !retrying) {
                 Text("放弃")
             }
         }

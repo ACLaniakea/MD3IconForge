@@ -5,19 +5,15 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.util.Base64
 import com.md3iconforge.app.data.AiConfig
-import com.md3iconforge.app.data.AiProviderType
 import com.md3iconforge.app.data.IconRepository
 import com.md3iconforge.app.data.IconSource
 import com.md3iconforge.app.data.TokenUsage
 import com.md3iconforge.app.icon.SvgRenderer
 import com.md3iconforge.app.icon.SvgSanitizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
-import java.net.URL
 
 data class AiGenerateResult(
     val bitmap: Bitmap,
@@ -61,7 +57,7 @@ class AiIconGenerator(
                 packageName = packageName,
                 iconPngBase64 = base64Icon
             )
-            val responseText = executeHttpPost(aiConfig, payload)
+            val responseText = AiHttpClient.post(aiConfig, payload)
             val parsed = AiPayloadHelper.extractResultFromResponse(
                 aiConfig.providerType,
                 responseText
@@ -71,7 +67,7 @@ class AiIconGenerator(
 
             val bitmap = SvgRenderer.renderToMonochromeBitmap(sanitizedSvg, iconScale)
             AiGenerateResult(bitmap = bitmap, usage = parsed.usage, svgContent = sanitizedSvg)
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun generateAndSave(
@@ -114,7 +110,7 @@ class AiIconGenerator(
                 packageName = "com.example.test",
                 iconPngBase64 = null
             )
-            val responseText = executeHttpPost(testConfig, payload)
+            val responseText = AiHttpClient.post(testConfig, payload)
             val parsed = AiPayloadHelper.extractResultFromResponse(
                 testConfig.providerType,
                 responseText
@@ -127,7 +123,7 @@ class AiIconGenerator(
                 "连接成功$tokenNote，但模型返回内容未包含 SVG：${parsed.text.take(80)}"
             }
             AiTestResult(message = msg, usage = parsed.usage)
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun fetchModels(aiConfig: AiConfig): Result<List<String>> = withContext(Dispatchers.IO) {
@@ -135,88 +131,13 @@ class AiIconGenerator(
             require(aiConfig.baseUrl.isNotBlank()) { "请先填写 Base URL" }
             require(aiConfig.apiKey.isNotBlank()) { "请先填写 API Key" }
 
-            val url = URL(AiPayloadHelper.buildModelsEndpointUrl(aiConfig))
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                applyAuthHeaders(this, aiConfig)
-            }
-            val body = try {
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                if (code !in 200..299) {
-                    throw IllegalStateException("HTTP $code: ${text.take(300)}")
-                }
-                text
-            } finally {
-                conn.disconnect()
-            }
+            val body = AiHttpClient.fetchModels(aiConfig)
             val models = AiPayloadHelper.parseModelListResponse(aiConfig.providerType, body)
             if (models.isEmpty()) {
                 throw IllegalStateException("接口未返回可用模型列表")
             }
             models
-        }
-    }
-
-    private fun executeHttpPost(config: AiConfig, jsonBody: String): String {
-        val url = URL(AiPayloadHelper.buildEndpointUrl(config))
-        val backoffs = longArrayOf(1500L, 3000L)
-        var lastError: Throwable? = null
-        for (attempt in 0..backoffs.size) {
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 20_000
-                readTimeout = 60_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                applyAuthHeaders(this, config)
-            }
-            try {
-                conn.outputStream.use { os ->
-                    os.write(jsonBody.toByteArray(Charsets.UTF_8))
-                }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                if (code in 200..299) {
-                    return body
-                }
-                val err = IllegalStateException("HTTP $code: ${body.take(300)}")
-                val retryable = code == 429 || code >= 500
-                if (!retryable || attempt >= backoffs.size) {
-                    throw err
-                }
-                lastError = err
-            } catch (e: SocketTimeoutException) {
-                lastError = e
-                if (attempt >= backoffs.size) throw e
-            } catch (e: IOException) {
-                lastError = e
-                if (attempt >= backoffs.size) throw e
-            } finally {
-                conn.disconnect()
-            }
-            Thread.sleep(backoffs[attempt])
-        }
-        throw lastError ?: IllegalStateException("AI 请求失败")
-    }
-
-    private fun applyAuthHeaders(conn: HttpURLConnection, config: AiConfig) {
-        when (config.providerType) {
-            AiProviderType.OPENAI_COMPATIBLE -> {
-                conn.setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
-            }
-            AiProviderType.ANTHROPIC -> {
-                conn.setRequestProperty("x-api-key", config.apiKey.trim())
-                conn.setRequestProperty("anthropic-version", "2023-06-01")
-            }
-            AiProviderType.GEMINI -> {
-                conn.setRequestProperty("x-goog-api-key", config.apiKey.trim())
-            }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     private fun encodeDrawableToBase64(drawable: Drawable): String {
